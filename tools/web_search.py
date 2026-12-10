@@ -5,7 +5,7 @@ import concurrent.futures
 
 # ⚠️ 你的博查 API Key (去 bochaai.com 注册，每个月有免费额度)
 # 推送到 GitHub 前记得替换成假的，防止泄露！
-BOCHA_API_KEY = "sk-62fad1cfc1684cec9ff47e67302d4a4c" 
+BOCHA_API_KEY = "sk-xxxxxxxxxxxxxx" 
 
 def search_bing(query):
     """Bing 搜索"""
