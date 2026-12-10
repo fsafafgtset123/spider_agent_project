@@ -1,0 +1,7 @@
+tools:
+  - name: perform_search
+    module: tools.web_search
+    function: perform_search
+  - name: fetch_page
+    module: tools.web_fetch
+    function: fetch_page
