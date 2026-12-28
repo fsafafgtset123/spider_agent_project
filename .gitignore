@@ -1,0 +1,7 @@
+local_settings.py
+__pycache__/
+*.pyc
+traces/
+runs_log.jsonl
+*.log
+.bak*

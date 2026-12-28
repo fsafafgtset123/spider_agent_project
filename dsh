@@ -1,0 +1,15 @@
+#!/bin/bash
+# Harness Bench 入口：把平台下发的参数原样交给 runner.py
+PROJ="$(cd "$(dirname "$0")" && pwd)"
+PY=/home/ubuntu/miniconda3/envs/spider_env/bin/python
+export PYTHONIOENCODING=utf-8
+export PYTHONUNBUFFERED=1
+export NO_COLOR=1
+
+# 平台用临时代理拦截 HTTPS，信任它注入的证书
+if [ -n "$SSL_CERT_FILE" ] && [ -f "$SSL_CERT_FILE" ]; then
+  export REQUESTS_CA_BUNDLE="$SSL_CERT_FILE"
+  export CURL_CA_BUNDLE="$SSL_CERT_FILE"
+fi
+
+exec "$PY" "$PROJ/runner.py" "$@"
