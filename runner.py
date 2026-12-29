@@ -156,7 +156,8 @@ def main() -> int:
     answer = answer_util.finalize(answer or "", question or "") if answer else ""
     if not answer:
         answer = answer_util.fallback(question or "题目", "")
-    answer = answer_util.clean(answer)[:2000] or "暂无结论"
+    # 按完整表格行安全截断，避免大表被 2000 字符砍成半截
+    answer = answer_util._truncate_table_safe(answer_util.clean(answer), 6000) or "暂无结论"
 
     trace_path = ensure_trace(trace_path, question, answer)
 

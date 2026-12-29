@@ -29,8 +29,8 @@ def _preretrieve(question: str, tracer, deadline: float) -> str:
     注意：这里不判断题目类型，不做任何针对特定题目的分支。"""
     evidence_parts = []
     try:
-        # 用题目本身 + 几个核心词作为查询（通用清洗，不硬编码）
-        queries = [question[:80]]
+        # 用完整题面作为查询（通用清洗，不硬编码；不再截断到 80 字符以免丢失关键限定）
+        queries = [question[:200]]
         results = search.search_one(queries[0], limit=config.RESULT_LIMIT, timeout=config.SEARCH_TIMEOUT)
         if results:
             evidence_parts.append(search.format_results({"query": results}))
@@ -70,6 +70,8 @@ def run_once(question: str, llm: LLM, tracer, deadline: float) -> str:
     evidence_injected = False    # 证据是否已回填（只注入一次）
     nudged = False               # 是否已催过一次
     finalize_sent = False        # 是否已发出收敛指令
+    empty_streak = 0             # 连续无结果的搜索次数（用于通用换粒度提示）
+    hinted_empty = False         # 是否已提示过换查询粒度
     final_answer = ""
     calls = 0
 
@@ -77,20 +79,25 @@ def run_once(question: str, llm: LLM, tracer, deadline: float) -> str:
         remaining = deadline - time.time()
         if remaining <= 2:
             break
-        force_final = calls >= config.MAX_TOOL_CALLS
+        # 动态收敛：调用次数达上限，或剩余时间不足预留窗口，都强制收敛
+        force_final = (calls >= config.MAX_TOOL_CALLS) or (remaining < config.FINALIZE_RESERVE)
         if force_final and not finalize_sent:
-            # 工具调用够多了：要求收敛，且不再传 tools，强制模型只输出文本答案
+            # 要求收敛，且不再传 tools，强制模型只输出文本答案
             messages.append({"role": "user", "content": prompts.FINALIZE})
             finalize_sent = True
             if tracer:
-                tracer.log("system", "工具调用达上限，要求收敛（不再传 tools / 不执行 DSML）")
+                reason = "调用次数达上限" if calls >= config.MAX_TOOL_CALLS else "剩余时间不足"
+                tracer.log("system", f"触发收敛（{reason}，不再传 tools / 不执行 DSML）")
         # 调用模型（temperature 交替，增加多样性）；收敛时不传 tools、温度固定
         temp = 0.2 if force_final else (0.3 if (calls % 2 == 0) else 0.6)
         active_tools = None if force_final else TOOL_DEFS
-        # 收敛调用：尽可能给足超时（不传 tools 时模型应更快返回文本）
-        call_timeout = min(config.LLM_TIMEOUT, remaining) if not force_final else min(config.LLM_TIMEOUT, max(remaining, 25))
+        # 收敛调用：短超时 + 禁止重试，避免烧穿预算；普通调用给足超时
+        if force_final:
+            call_timeout = min(config.FINALIZE_TIMEOUT, max(remaining, 8))
+        else:
+            call_timeout = min(config.LLM_TIMEOUT, remaining)
         obj = llm.chat(messages, tools=active_tools, temperature=temp,
-                       timeout=call_timeout)
+                       timeout=call_timeout, retry=not force_final)
         msg = LLM.first_message(obj)
         if not msg:
             if tracer:
@@ -137,6 +144,13 @@ def run_once(question: str, llm: LLM, tracer, deadline: float) -> str:
                     evidence_injected = True
                     if tracer:
                         tracer.log("system", "预检索证据已回填到工具返回")
+                # 连续零命中检测：通用提示换查询粒度/语言，不针对具体题
+                if name == "perform_search":
+                    if ("未返回结果" in result or "未找到相关" in result or
+                            ("搜索「" in result and result.count("- ") == 0)):
+                        empty_streak += 1
+                    else:
+                        empty_streak = 0
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc.get("id", ""),
@@ -144,6 +158,13 @@ def run_once(question: str, llm: LLM, tracer, deadline: float) -> str:
                 })
                 calls += 1
             nudged = False
+            # 连续 2 次搜索无结果 → 通用提示换短关键词/换语言/只查一个子问题
+            if empty_streak >= 2 and not hinted_empty and not force_final:
+                messages.append({"role": "user", "content": prompts.EMPTY_HINT})
+                hinted_empty = True
+                empty_streak = 0
+                if tracer:
+                    tracer.log("system", "连续搜索无结果，提示换查询粒度")
             continue
 
         # 模型没调工具，想直接作答
@@ -167,32 +188,45 @@ def run_once(question: str, llm: LLM, tracer, deadline: float) -> str:
                 continue
             break
 
-    # ★ 若收敛答案是"粘贴原文"，再强制提炼一次（只输出最简答案，不传 tools）
-    if final_answer and answer_util.looks_like_paste(final_answer) and time.time() < deadline:
-        messages.append({"role": "assistant", "content": final_answer[:1500]})
-        messages.append({"role": "user", "content": prompts.FINALIZE})
+    # ★ 兜底前先强制提炼：空答案 / 推脱 / 粘贴原文，只要有证据且有余量，
+    #   都用「题面 + 证据」做一次不传 tools 的极简提炼，绝不把网页原文直接当答案。
+    need_refine = (
+        (not final_answer)
+        or answer_util.is_evasive(final_answer)
+        or answer_util.looks_like_paste(final_answer)
+    )
+    if need_refine and evidence and time.time() < deadline:
+        refine_msgs = [
+            {"role": "system", "content": prompts.SYSTEM_PROMPT},
+            {"role": "user", "content": question},
+            {"role": "user", "content": "[检索资料]\n" + evidence[:6000]},
+            {"role": "user", "content": prompts.FINALIZE},
+        ]
         try:
-            refine = llm.chat(messages, tools=None, temperature=0.2,
-                              timeout=min(config.LLM_TIMEOUT, max(deadline - time.time(), 20)))
+            refine = llm.chat(
+                refine_msgs, tools=None, temperature=0.2,
+                timeout=min(config.FINALIZE_TIMEOUT, max(deadline - time.time(), 10)),
+                retry=False,
+            )
             rmsg = LLM.first_message(refine)
             rc = (rmsg.get("content") or "").strip() if rmsg else ""
             rc = dsml.strip_dsml(rc)
             if rc and not answer_util.looks_like_paste(rc) and not answer_util.is_evasive(rc):
                 final_answer = rc
                 if tracer:
-                    tracer.log("system", "检测到粘贴原文，已强制提炼")
+                    tracer.log("system", "兜底前基于证据强制提炼成功")
         except Exception:
             pass
 
-    # 若最终答案仍为空或推脱，用证据兜底
-    if not final_answer or answer_util.is_evasive(final_answer):
+    # 若最终仍为空/推脱/粘贴，用相关性打分的保守兜底（不再取最长原文行）
+    if (not final_answer or answer_util.is_evasive(final_answer)
+            or answer_util.looks_like_paste(final_answer)):
         if evidence:
-            final_answer = answer_util.fallback(question, evidence)
-        elif final_answer:
-            # 保留原答案，即使可能有推脱特征，也比空强
-            pass
-        else:
-            final_answer = "暂无结论"
+            fb = answer_util.fallback(question, evidence)
+            if fb and fb != "暂无结论":
+                final_answer = fb
+        if not final_answer or answer_util.is_evasive(final_answer) or answer_util.looks_like_paste(final_answer):
+            final_answer = final_answer if (final_answer and not answer_util.looks_like_paste(final_answer)) else "暂无结论"
     return final_answer
 
 

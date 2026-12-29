@@ -130,8 +130,12 @@ class LLM:
 
     def chat(self, messages: list, tools: list | None = None,
              temperature: float = 0.3, timeout: float | None = None,
-             thinking: bool | None = None) -> dict:
-        """带自动降级的 chat。返回 message dict（含 content / tool_calls）。失败返回 {}。"""
+             thinking: bool | None = None, retry: bool = True) -> dict:
+        """带自动降级的 chat。返回 message dict（含 content / tool_calls）。失败返回 {}。
+
+        retry=False 用于收敛/提炼等关键收尾调用：网络超时时不重复请求，
+        避免一次 60s×2 烧穿整题预算。
+        """
         timeout = timeout or config.LLM_TIMEOUT
         payload = {
             "messages": messages,
@@ -160,8 +164,8 @@ class LLM:
                 if self.tracer:
                     self.tracer.log("llm_quota", f"模型 {model} 额度耗尽，切换下一个：{last_detail[:150]}")
                 continue
-            # 非额度错误（网络超时等）：短暂重试一次同模型
-            if idx == 0:
+            # 非额度错误（网络超时等）：允许时短暂重试一次同模型
+            if retry and idx == 0:
                 time.sleep(0.5)
                 obj, code, detail = self._call(model, payload, timeout)
                 if code == 200 and obj:

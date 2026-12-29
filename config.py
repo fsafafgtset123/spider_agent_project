@@ -23,8 +23,12 @@ BUDGET_SEC = _float("HB_BUDGET_SEC", 150.0)
 PAGE_LIMIT = _int("HB_PAGE_LIMIT", 2)
 # 每次搜索取几条结果
 RESULT_LIMIT = _int("HB_RESULT_LIMIT", 10)
-# 单题最多工具调用次数（防失控；留足时间给收敛输出）
-MAX_TOOL_CALLS = _int("HB_MAX_TOOL_CALLS", 6)
+# 单题最多工具调用次数（多跳题需要更多跳，按剩余时间动态收敛兜底）
+MAX_TOOL_CALLS = _int("HB_MAX_TOOL_CALLS", 14)
+# 收敛预留时间：剩余时间低于此值即强制收敛，保证最终答案有时间输出
+FINALIZE_RESERVE = _float("HB_FINALIZE_RESERVE", 40.0)
+# 收敛阶段单次模型超时（短，且禁止重试，避免烧穿预算）
+FINALIZE_TIMEOUT = _float("HB_FINALIZE_TIMEOUT", 25.0)
 # 搜索 / 抓取 / 模型单次超时
 SEARCH_TIMEOUT = _float("HB_SEARCH_TIMEOUT", 12.0)
 FETCH_TIMEOUT = _float("HB_FETCH_TIMEOUT", 15.0)

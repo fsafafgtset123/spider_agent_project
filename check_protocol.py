@@ -63,7 +63,7 @@ def check(code: int, out: str, err: str) -> list[str]:
         if not isinstance(payload.get("outputs"), list):
             problems.append("outputs 必须是数组")
         trace = payload.get("trace") or ""
-        if not trace.startswith("/"):
+        if not os.path.isabs(trace):
             problems.append(f"trace 必须是绝对路径，当前 {trace!r}")
         elif not os.path.exists(trace):
             problems.append(f"trace 不存在：{trace}")
