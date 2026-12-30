@@ -45,7 +45,7 @@ def _preretrieve(question: str, tracer, deadline: float) -> str:
                 try:
                     txt = fetch.fetch(it["url"], focus=question[:40], timeout=config.FETCH_TIMEOUT)
                     if txt and len(txt) > 40:
-                        evidence_parts.append(f"【{it['title']}】\n{txt[:2500]}")
+                        evidence_parts.append(f"【{it['title']}】\n{txt[:1200]}")
                         fetched += 1
                 except Exception:
                     continue
@@ -53,7 +53,7 @@ def _preretrieve(question: str, tracer, deadline: float) -> str:
         pass
     if tracer:
         tracer.log("preretrieve", f"证据池长度={sum(len(x) for x in evidence_parts)}")
-    return "\n\n".join(evidence_parts)[:12000]
+    return "\n\n".join(evidence_parts)[:5000]
 
 
 def run_once(question: str, llm: LLM, tracer, deadline: float) -> str:
@@ -199,7 +199,7 @@ def run_once(question: str, llm: LLM, tracer, deadline: float) -> str:
         refine_msgs = [
             {"role": "system", "content": prompts.SYSTEM_PROMPT},
             {"role": "user", "content": question},
-            {"role": "user", "content": "[检索资料]\n" + evidence[:6000]},
+            {"role": "user", "content": "[检索资料]\n" + evidence[:4000]},
             {"role": "user", "content": prompts.FINALIZE},
         ]
         try:

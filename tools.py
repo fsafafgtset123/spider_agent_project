@@ -137,5 +137,5 @@ def execute(name: str, arguments: str | dict, tracer=None) -> str:
     except Exception as e:
         out = f"工具执行出错：{type(e).__name__}: {str(e)[:150]}"
     if tracer:
-        tracer.log("tool", out[:6000], name=name, arguments=args)
-    return out[:6000]
+        tracer.log("tool", out[:2600], name=name, arguments=args)
+    return out[:2600]
